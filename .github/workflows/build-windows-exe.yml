@@ -1,0 +1,48 @@
+name: Build Windows EXE Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install
+
+      - name: Build web app bundle
+        run: npm run build
+
+      - name: Copy dist into desktop folder
+        shell: pwsh
+        run: |
+          if (Test-Path desktop/dist) { Remove-Item -Recurse -Force desktop/dist }
+          Copy-Item -Recurse dist desktop/dist
+          Remove-Item -ErrorAction SilentlyContinue desktop/dist/sw.js, desktop/dist/registerSW.js
+
+      - name: Install Electron builder dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Build Windows Setup and Portable EXE
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAA-TARA-TRADER-Windows-EXE
+          path: |
+            desktop/release/MAA-TARA-TRADER-Setup-*.exe
+            desktop/release/MAA-TARA-TRADER-Portable-*.exe
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+{
+  "name": "MAA TARA TRADER",
+  "description": "Business Hisaab, party khata ledger, daily cashbook, trade billing, and godown stock tracker for MAA TARA TRADER.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
