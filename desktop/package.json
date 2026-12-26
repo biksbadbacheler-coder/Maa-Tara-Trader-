@@ -22,12 +22,11 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "icon.ico",
       "icon.png",
       "dist/**/*"
     ],
     "win": {
-      "icon": "icon.ico",
+      "icon": "icon.png",
       "artifactName": "${productName}-${version}-${arch}.${ext}",
       "target": [
         {
@@ -47,8 +46,6 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MAA TARA TRADER",
-      "installerIcon": "icon.ico",
-      "uninstallerIcon": "icon.ico",
       "artifactName": "MAA-TARA-TRADER-Setup-${version}.exe"
     },
     "portable": {

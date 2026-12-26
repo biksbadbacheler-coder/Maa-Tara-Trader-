@@ -17,7 +17,7 @@ if errorlevel 1 (
 cd /d "%~dp0.."
 
 echo [1/4] Installing web dependencies...
-call npm install
+call npm install --legacy-peer-deps
 if errorlevel 1 goto :fail
 
 echo [2/4] Building MAA TARA TRADER web bundle...
@@ -32,7 +32,8 @@ if exist "desktop\dist\registerSW.js" del /q "desktop\dist\registerSW.js"
 
 echo [4/4] Building Windows .exe installer and portable exe...
 cd /d "%~dp0"
-call npm install
+set CSC_IDENTITY_AUTO_DISCOVERY=false
+call npm install --legacy-peer-deps
 if errorlevel 1 goto :fail
 call npm run dist:win
 if errorlevel 1 goto :fail
