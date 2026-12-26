@@ -100,6 +100,9 @@ export interface BillEntry {
   tcsRate: number;
   tcsAmount: number;
   grandTotal: number;
+  commissionRate?: number;
+  commissionAmount?: number;
+  cashToGive?: number;
   copyId?: string;
   copyFileName?: string;
   copyMimeType?: string;

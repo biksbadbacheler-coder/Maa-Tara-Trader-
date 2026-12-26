@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Save } from 'lucide-react';
+import { Check, Copy, RefreshCw, Save } from 'lucide-react';
 import type { BusinessProfile } from '../types/hisaab';
+import type { DesktopUpdaterStatus } from '../types/desktop';
 import { saveBusinessProfile } from '../lib/db';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -30,6 +31,28 @@ export function SettingsView({
   const [defaultTcsRate, setDefaultTcsRate] = useState(String(profile.defaultTcsRate ?? 1));
   const [saving, setSaving] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<DesktopUpdaterStatus>({
+    state: 'idle',
+    message: '',
+  });
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.desktopUpdater?.isDesktop);
+
+  useEffect(() => {
+    const api = window.desktopUpdater;
+    if (!api?.isDesktop) return;
+    api.getVersion().then(setDesktopVersion).catch(() => {});
+    return api.onStatus((status) => {
+      setUpdateStatus(status);
+    });
+  }, []);
+
+  const handleCheckUpdate = async () => {
+    const api = window.desktopUpdater;
+    if (!api) return;
+    setUpdateStatus({ state: 'checking', message: 'Checking for updates...' });
+    await api.checkForUpdates();
+  };
 
   const handleCopyLink = async () => {
     try {
@@ -214,6 +237,45 @@ export function SettingsView({
           </button>
         </div>
       </form>
+
+      {isDesktop && (
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold">
+              Windows App Update {desktopVersion ? `(v${desktopVersion})` : ''}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {updateStatus.message || 'Naye features apne-aap GitHub Releases se update honge — data safe rahega.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {updateStatus.state === 'ready' ? (
+              <button
+                type="button"
+                onClick={() => window.desktopUpdater?.installUpdate()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Restart & Update
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}
+                onClick={handleCheckUpdate}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-4 h-4 ${updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'animate-spin' : ''}`} />
+                {updateStatus.state === 'checking'
+                  ? 'Checking...'
+                  : updateStatus.state === 'downloading'
+                  ? `Downloading${updateStatus.percent ? ` ${updateStatus.percent}%` : '...'}`
+                  : 'Check for Update'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="min-w-0">

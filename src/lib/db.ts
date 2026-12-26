@@ -284,11 +284,19 @@ export async function saveCoalTrade(
         b.taxInvoiceNo.trim().toLowerCase() === slipNo.toLowerCase()
       ) {
         changed = true;
+        const nextGrand = safeNum(b.taxableAmount + b.gstAmount + tcsAmount);
+        const commRate = safeNum(b.commissionRate || 0, 0, 100);
+        const nextCommAmount =
+          commRate > 0 ? safeNum((b.taxableAmount * commRate) / 100) : 0;
+        const nextCashToGive =
+          commRate > 0 ? Math.round((nextCommAmount - tcsAmount) * 100) / 100 : 0;
         return {
           ...b,
           tcsRate,
           tcsAmount,
-          grandTotal: safeNum(b.taxableAmount + b.gstAmount + tcsAmount),
+          grandTotal: nextGrand,
+          commissionAmount: nextCommAmount,
+          cashToGive: nextCashToGive,
         };
       }
       return b;
@@ -337,6 +345,7 @@ export async function saveBillEntry(
     gstRate: number;
     tcsRate: number;
     tcsAmount: number;
+    commissionRate?: number;
     note?: string;
     existingCopy?: InvoiceCopy | null;
     newCopy?: PreparedCopy | null;
@@ -361,6 +370,11 @@ export async function saveBillEntry(
     ? safeNum(input.linkedTrade.tcsAmount)
     : safeNum(input.tcsAmount);
   const grandTotal = safeNum(taxableAmount + gstAmount + tcsAmount);
+  const commissionRate = safeNum(input.commissionRate ?? 0, 0, 100);
+  const commissionAmount =
+    commissionRate > 0 ? safeNum((taxableAmount * commissionRate) / 100) : 0;
+  const cashToGive =
+    commissionRate > 0 ? Math.round((commissionAmount - tcsAmount) * 100) / 100 : 0;
 
   let copyId = existingBill?.copyId || input.existingCopy?.id || '';
   let copyFileName = existingBill?.copyFileName || input.existingCopy?.fileName || '';
@@ -404,6 +418,9 @@ export async function saveBillEntry(
     tcsRate,
     tcsAmount,
     grandTotal,
+    commissionRate,
+    commissionAmount,
+    cashToGive,
     copyId,
     copyFileName,
     copyMimeType,

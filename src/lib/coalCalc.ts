@@ -49,6 +49,8 @@ export interface InvoiceNameSummary {
   gstTotal: number;
   tcsTotal: number;
   grandTotal: number;
+  commissionTotal: number;
+  cashToGiveTotal: number;
   bills: BillEntry[];
 }
 
@@ -331,16 +333,27 @@ export function computeInvoiceNameGroups(bills: BillEntry[]): InvoiceNameSummary
         gstTotal: 0,
         tcsTotal: 0,
         grandTotal: 0,
+        commissionTotal: 0,
+        cashToGiveTotal: 0,
         bills: [],
       };
       map.set(name, grp);
     }
+    const comm = b.commissionAmount || 0;
+    const cashVal =
+      b.cashToGive !== undefined
+        ? b.cashToGive
+        : (b.commissionRate || 0) > 0
+        ? Math.round((comm - b.tcsAmount) * 100) / 100
+        : 0;
     grp.billCount += 1;
     grp.totalMT += b.quantityMT;
     grp.taxableTotal += b.taxableAmount;
     grp.gstTotal += b.gstAmount;
     grp.tcsTotal += b.tcsAmount;
     grp.grandTotal += b.grandTotal;
+    grp.commissionTotal += comm;
+    grp.cashToGiveTotal = Math.round((grp.cashToGiveTotal + cashVal) * 100) / 100;
     grp.bills.push(b);
   }
   return Array.from(map.values()).sort((a, b) => b.grandTotal - a.grandTotal);

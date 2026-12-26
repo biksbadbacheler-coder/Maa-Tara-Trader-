@@ -75,8 +75,17 @@ export function CoalReportsView({
           onClick={() =>
             downloadCSV(
               `maa-tara-bills-${todayISO()}.csv`,
-              ['Date', 'Tax Inv No', 'Invoice Name', 'Qty MT', 'Taxable', 'GST', 'TCS%', 'TCS Amt', 'Total'],
-              billEntries.map((b) => [b.date, b.taxInvoiceNo, b.invoiceName, b.quantityMT, b.taxableAmount, b.gstAmount, b.tcsRate, b.tcsAmount, b.grandTotal])
+              ['Date', 'Tax Inv No', 'Invoice Name', 'Qty MT', 'Basic (Taxable)', 'GST', 'TCS%', 'TCS Amt', 'Total Tax Inv Value', 'Custom %', 'Comm on Basic', 'Cash Dena (Comm - TCS)'],
+              billEntries.map((b) => {
+                const commAmt = b.commissionAmount || 0;
+                const cashDena =
+                  b.cashToGive !== undefined
+                    ? b.cashToGive
+                    : (b.commissionRate || 0) > 0
+                    ? Math.round((commAmt - b.tcsAmount) * 100) / 100
+                    : 0;
+                return [b.date, b.taxInvoiceNo, b.invoiceName, b.quantityMT, b.taxableAmount, b.gstAmount, b.tcsRate, b.tcsAmount, b.grandTotal, b.commissionRate || 0, commAmt, cashDena];
+              })
             )
           }
           className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-left hover:border-emerald-400 transition-colors cursor-pointer"
@@ -174,7 +183,9 @@ export function CoalReportsView({
                   <th className="text-right py-2">Bills</th>
                   <th className="text-right py-2">Qty (MT)</th>
                   <th className="text-right py-2">TCS</th>
-                  <th className="text-right py-2">Total Value</th>
+                  <th className="text-right py-2">Total Inv.</th>
+                  <th className="text-right py-2">Comm. (Basic)</th>
+                  <th className="text-right py-2">Cash dena</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -185,6 +196,10 @@ export function CoalReportsView({
                     <td className="py-2 text-right font-mono">{g.totalMT.toFixed(2)}</td>
                     <td className="py-2 text-right font-mono">{formatINRFixed(g.tcsTotal)}</td>
                     <td className="py-2 text-right font-mono font-semibold">{formatINRFixed(g.grandTotal)}</td>
+                    <td className="py-2 text-right font-mono text-amber-700 dark:text-amber-400">{formatINRFixed(g.commissionTotal)}</td>
+                    <td className={`py-2 text-right font-mono font-semibold ${g.cashToGiveTotal < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {formatINRFixed(g.cashToGiveTotal)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

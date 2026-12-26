@@ -9,6 +9,9 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis portable"
   },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^26.0.12"
@@ -24,6 +27,14 @@
       "preload.cjs",
       "icon.png",
       "dist/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "biksbadbacheler-coder",
+        "repo": "Maa-Tara-Trader-",
+        "releaseType": "release"
+      }
     ],
     "win": {
       "icon": "icon.png",

@@ -66,6 +66,7 @@ export function BillEntryView({
   const [gstRate, setGstRate] = useState(String(profile.defaultGstRate ?? 5));
   const [tcsRate, setTcsRate] = useState(String(profile.defaultTcsRate ?? 1));
   const [tcsAmountManual, setTcsAmountManual] = useState('0');
+  const [commissionRate, setCommissionRate] = useState('0');
   const [note, setNote] = useState('');
   const [pendingCopy, setPendingCopy] = useState<PreparedCopy | null>(null);
   const [uploadErr, setUploadErr] = useState('');
@@ -133,8 +134,11 @@ export function BillEntryView({
       ? matchedSaleTrade.tcsAmount
       : Math.max(0, Number(tcsAmountManual) || 0);
     const grand = Math.round((taxable + gst + effTcsAmount) * 100) / 100;
-    return { taxable, gst, effTcsRate, effTcsAmount, grand };
-  }, [quantityMT, ratePerMT, gstRate, tcsRate, tcsAmountManual, matchedSaleTrade]);
+    const commR = Math.min(100, Math.max(0, Number(commissionRate) || 0));
+    const commissionAmount = Math.round(((taxable * commR) / 100) * 100) / 100;
+    const cashToGive = commR > 0 ? Math.round((commissionAmount - effTcsAmount) * 100) / 100 : 0;
+    return { taxable, gst, effTcsRate, effTcsAmount, grand, commR, commissionAmount, cashToGive };
+  }, [quantityMT, ratePerMT, gstRate, tcsRate, tcsAmountManual, commissionRate, matchedSaleTrade]);
 
   const openModal = (existing?: BillEntry) => {
     setUploadErr('');
@@ -151,6 +155,7 @@ export function BillEntryView({
       setGstRate(String(existing.gstRate));
       setTcsRate(String(existing.tcsRate));
       setTcsAmountManual(String(existing.tcsAmount));
+      setCommissionRate(String(existing.commissionRate ?? 0));
       setNote(existing.note || '');
     } else {
       setEditing(null);
@@ -164,6 +169,7 @@ export function BillEntryView({
       setGstRate(String(profile.defaultGstRate ?? 5));
       setTcsRate(String(profile.defaultTcsRate ?? 1));
       setTcsAmountManual('0');
+      setCommissionRate('0');
       setNote('');
     }
     setModalOpen(true);
@@ -262,6 +268,7 @@ export function BillEntryView({
           gstRate: Number(gstRate) || 0,
           tcsRate: calc.effTcsRate,
           tcsAmount: calc.effTcsAmount,
+          commissionRate: calc.commR,
           note,
           existingCopy: matchedExistingCopy,
           newCopy: pendingCopy,
@@ -275,25 +282,39 @@ export function BillEntryView({
     }
   };
 
+  const getBillCashToGive = (b: BillEntry) =>
+    b.cashToGive !== undefined
+      ? b.cashToGive
+      : (b.commissionRate || 0) > 0
+      ? Math.round(((b.commissionAmount || 0) - b.tcsAmount) * 100) / 100
+      : 0;
+
   const handleExportCSV = (rowsToExport: BillEntry[], suffix = 'all') => {
     downloadCSV(
       `maa-tara-trader-bills-${suffix.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`,
-      ['Date', 'Tax Invoice No', 'Invoice Name', 'Sale Party (Ref)', 'SO No', 'Colliery', 'Qty MT', 'Rate/MT', 'Taxable', 'GST', 'TCS%', 'TCS Amt', 'Grand Total'],
-      rowsToExport.map((b) => [
-        b.date,
-        b.taxInvoiceNo,
-        b.invoiceName,
-        b.linkedPartyName || '',
-        b.soNumber || '',
-        b.colliery || '',
-        b.quantityMT,
-        b.ratePerMT,
-        b.taxableAmount,
-        b.gstAmount,
-        b.tcsRate,
-        b.tcsAmount,
-        b.grandTotal,
-      ])
+      ['Date', 'Tax Invoice No', 'Invoice Name', 'Sale Party (Ref)', 'SO No', 'Colliery', 'Qty MT', 'Rate/MT', 'Basic (Taxable)', 'GST', 'TCS%', 'TCS Amt', 'Total Tax Inv Value', 'Custom %', 'Comm on Basic', 'Cash Dena (Comm - TCS)'],
+      rowsToExport.map((b) => {
+        const commAmt = b.commissionAmount || 0;
+        const cashDena = getBillCashToGive(b);
+        return [
+          b.date,
+          b.taxInvoiceNo,
+          b.invoiceName,
+          b.linkedPartyName || '',
+          b.soNumber || '',
+          b.colliery || '',
+          b.quantityMT,
+          b.ratePerMT,
+          b.taxableAmount,
+          b.gstAmount,
+          b.tcsRate,
+          b.tcsAmount,
+          b.grandTotal,
+          b.commissionRate || 0,
+          commAmt,
+          cashDena,
+        ];
+      })
     );
   };
 
@@ -400,7 +421,9 @@ export function BillEntryView({
                   <th className="text-left font-medium px-3 py-2.5">Invoice Name</th>
                   <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">Qty</th>
                   <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">TCS (Synced)</th>
-                  <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">Grand Total</th>
+                  <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">Comm. (Basic)</th>
+                  <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">Total Inv.</th>
+                  <th className="text-right font-medium px-3 py-2.5 whitespace-nowrap">Cash dena</th>
                   <th className="text-center font-medium px-3 py-2.5 whitespace-nowrap">Copy</th>
                   <th className="text-right font-medium px-3 py-2.5 w-16"></th>
                 </tr>
@@ -408,12 +431,15 @@ export function BillEntryView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredBills.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-5 py-12 text-center text-sm text-slate-500">
+                    <td colSpan={9} className="px-5 py-12 text-center text-sm text-slate-500">
                       No bill entries yet. Add your first Tax Invoice Bill Entry.
                     </td>
                   </tr>
                 ) : (
-                  filteredBills.map((bill) => (
+                  filteredBills.map((bill) => {
+                    const cashDena = getBillCashToGive(bill);
+                    const hasComm = (bill.commissionRate || 0) > 0;
+                    return (
                     <tr key={bill.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
@@ -437,8 +463,29 @@ export function BillEntryView({
                       <td className="px-3 py-3 text-right font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {formatINRFixed(bill.tcsAmount)} ({bill.tcsRate}%)
                       </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        {hasComm ? (
+                          <>
+                            <div>{formatINRFixed(bill.commissionAmount || 0)}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {bill.commissionRate}% of Basic
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap font-semibold text-slate-900 dark:text-slate-100">
                         {formatINRFixed(bill.grandTotal)}
+                      </td>
+                      <td className={`px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap font-semibold ${
+                        !hasComm
+                          ? 'text-slate-400'
+                          : cashDena < 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }`}>
+                        {hasComm ? formatINRFixed(cashDena) : '—'}
                       </td>
                       <td className="px-3 py-3 text-center whitespace-nowrap">
                         {bill.copyId ? (
@@ -484,7 +531,8 @@ export function BillEntryView({
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -536,9 +584,9 @@ export function BillEntryView({
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <div>
-                    <div className="text-slate-500">Taxable</div>
+                    <div className="text-slate-500">Basic (Taxable)</div>
                     <div className="font-mono font-semibold mt-0.5">{formatINRFixed(grp.taxableTotal)}</div>
                   </div>
                   <div>
@@ -550,9 +598,21 @@ export function BillEntryView({
                     <div className="font-mono font-semibold mt-0.5">{formatINRFixed(grp.tcsTotal)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Total Bill Value</div>
-                    <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    <div className="text-slate-500">Total Tax Inv.</div>
+                    <div className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatINRFixed(grp.grandTotal)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Comm. (Basic)</div>
+                    <div className="font-mono font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
+                      {formatINRFixed(grp.commissionTotal)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Cash dena (Comm−TCS)</div>
+                    <div className={`font-mono font-bold mt-0.5 ${grp.cashToGiveTotal < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {formatINRFixed(grp.cashToGiveTotal)}
                     </div>
                   </div>
                 </div>
@@ -586,21 +646,34 @@ export function BillEntryView({
                 <th className="text-right py-2">Taxable</th>
                 <th className="text-right py-2">GST</th>
                 <th className="text-right py-2">TCS</th>
-                <th className="text-right py-2">Total</th>
+                <th className="text-right py-2">Total Inv.</th>
+                <th className="text-right py-2">Comm.</th>
+                <th className="text-right py-2">Cash dena</th>
               </tr>
             </thead>
             <tbody>
-              {activePrintGroup.bills.map((b) => (
-                <tr key={b.id} className="border-b border-slate-200">
-                  <td className="py-2">{formatDateShort(b.date)}</td>
-                  <td className="py-2 font-mono">{b.taxInvoiceNo}</td>
-                  <td className="py-2 text-right font-mono">{b.quantityMT.toFixed(2)}</td>
-                  <td className="py-2 text-right font-mono">{formatINRFixed(b.taxableAmount)}</td>
-                  <td className="py-2 text-right font-mono">{formatINRFixed(b.gstAmount)}</td>
-                  <td className="py-2 text-right font-mono">{formatINRFixed(b.tcsAmount)}</td>
-                  <td className="py-2 text-right font-mono font-semibold">{formatINRFixed(b.grandTotal)}</td>
-                </tr>
-              ))}
+              {activePrintGroup.bills.map((b) => {
+                const commAmt = b.commissionAmount || 0;
+                const cashDena = getBillCashToGive(b);
+                const hasComm = (b.commissionRate || 0) > 0;
+                return (
+                  <tr key={b.id} className="border-b border-slate-200">
+                    <td className="py-2">{formatDateShort(b.date)}</td>
+                    <td className="py-2 font-mono">{b.taxInvoiceNo}</td>
+                    <td className="py-2 text-right font-mono">{b.quantityMT.toFixed(2)}</td>
+                    <td className="py-2 text-right font-mono">{formatINRFixed(b.taxableAmount)}</td>
+                    <td className="py-2 text-right font-mono">{formatINRFixed(b.gstAmount)}</td>
+                    <td className="py-2 text-right font-mono">{formatINRFixed(b.tcsAmount)}</td>
+                    <td className="py-2 text-right font-mono font-semibold">{formatINRFixed(b.grandTotal)}</td>
+                    <td className="py-2 text-right font-mono">
+                      {hasComm ? `${formatINRFixed(commAmt)} (${b.commissionRate || 0}%)` : '—'}
+                    </td>
+                    <td className="py-2 text-right font-mono font-semibold">
+                      {hasComm ? formatINRFixed(cashDena) : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-slate-900 font-bold">
@@ -610,6 +683,8 @@ export function BillEntryView({
                 <td className="py-2 text-right font-mono">{formatINRFixed(activePrintGroup.gstTotal)}</td>
                 <td className="py-2 text-right font-mono">{formatINRFixed(activePrintGroup.tcsTotal)}</td>
                 <td className="py-2 text-right font-mono">{formatINRFixed(activePrintGroup.grandTotal)}</td>
+                <td className="py-2 text-right font-mono">{formatINRFixed(activePrintGroup.commissionTotal)}</td>
+                <td className="py-2 text-right font-mono">{formatINRFixed(activePrintGroup.cashToGiveTotal)}</td>
               </tr>
             </tfoot>
           </table>
@@ -792,6 +867,48 @@ export function BillEntryView({
             </p>
           )}
 
+          {/* Custom Percentage on Basic Amount -> Cash dena = (Basic × Custom %) − TCS */}
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Custom % (on Basic)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={commissionRate}
+                onChange={(e) => setCommissionRate(e.target.value)}
+                placeholder="e.g. 2"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">% on Basic (₹)</label>
+              <input
+                type="text"
+                readOnly
+                value={formatINRFixed(calc.commissionAmount)}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-amber-700 dark:text-amber-400 font-medium"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Cash dena (₹)</label>
+              <input
+                type="text"
+                readOnly
+                value={calc.commR > 0 ? formatINRFixed(calc.cashToGive) : '—'}
+                className={`w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 font-bold ${
+                  calc.cashToGive < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 -mt-2">
+            Formula: (Basic Amount × Custom %) − TCS = Cash dena (sirf Bill Entry par lagu, Sales/Purchase par nahi).
+          </p>
+
           {/* Upload Tax Invoice Copy (PDF or Photo) */}
           <div className="p-3.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/30">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -825,9 +942,9 @@ export function BillEntryView({
           </div>
 
           {/* Calculation Preview */}
-          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <div>
-              <div className="text-slate-500">Taxable</div>
+              <div className="text-slate-500">Basic (Taxable)</div>
               <div className="font-mono font-medium">{formatINRFixed(calc.taxable)}</div>
             </div>
             <div>
@@ -839,9 +956,21 @@ export function BillEntryView({
               <div className="font-mono font-medium">{formatINRFixed(calc.effTcsAmount)}</div>
             </div>
             <div>
-              <div className="text-slate-500">Grand Total</div>
-              <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+              <div className="text-slate-500">Total Tax Inv.</div>
+              <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
                 {formatINRFixed(calc.grand)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{calc.commR}% of Basic</div>
+              <div className="font-mono font-semibold text-amber-700 dark:text-amber-400">
+                {formatINRFixed(calc.commissionAmount)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Cash dena (Comm−TCS)</div>
+              <div className={`font-mono font-bold ${calc.cashToGive < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                {calc.commR > 0 ? formatINRFixed(calc.cashToGive) : '—'}
               </div>
             </div>
           </div>
