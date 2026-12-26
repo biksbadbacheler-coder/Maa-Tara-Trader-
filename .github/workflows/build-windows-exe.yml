@@ -6,33 +6,56 @@ on:
     branches: [main, master]
 
 jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install web dependencies
+        run: bun install
+
+      - name: Build web app bundle
+        run: bun run build
+
+      - name: Remove unused service worker and uploaded screenshots for desktop app
+        run: |
+          rm -f dist/sw.js dist/registerSW.js
+          rm -rf dist/assets/aistudio
+
+      - name: Upload web dist bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+          retention-days: 1
+
   build-windows:
+    needs: build-web
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download web dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: desktop/dist
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install web dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Build web app bundle
-        run: npm run build
-
-      - name: Copy dist into desktop folder
-        shell: pwsh
-        run: |
-          if (Test-Path desktop/dist) { Remove-Item -Recurse -Force desktop/dist }
-          Copy-Item -Recurse dist desktop/dist
-          Remove-Item -ErrorAction SilentlyContinue desktop/dist/sw.js, desktop/dist/registerSW.js
-
       - name: Install Electron builder dependencies
         working-directory: desktop
-        run: npm install --legacy-peer-deps
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Build Windows Setup and Portable EXE
         working-directory: desktop
@@ -44,7 +67,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MAA-TARA-TRADER-Windows-EXE
-          path: |
-            desktop/release/MAA-TARA-TRADER-Setup-*.exe
-            desktop/release/MAA-TARA-TRADER-Portable-*.exe
+          path: desktop/release/*.exe
           if-no-files-found: error
