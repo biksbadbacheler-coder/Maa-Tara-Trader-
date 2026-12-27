@@ -7,7 +7,14 @@ import type {
   CoalTrade,
   TradeParty,
 } from '../types/hisaab';
-import { computeDashboardTotals, computeInvoiceNameGroups, computeSOPnL } from '../lib/coalCalc';
+import {
+  computeBillCashMap,
+  computeDashboardTotals,
+  computeInvoiceNameGroups,
+  computeSOPnL,
+  getBillCashToGiveAmount,
+  getBillCommissionAmount,
+} from '../lib/coalCalc';
 import { downloadCSV, formatINRFixed, formatMT, todayISO } from '../lib/format';
 
 interface CoalReportsViewProps {
@@ -30,7 +37,14 @@ export function CoalReportsView({
     [parties, trades, cashEntries]
   );
   const soRows = useMemo(() => computeSOPnL(trades, cashEntries), [trades, cashEntries]);
-  const invGroups = useMemo(() => computeInvoiceNameGroups(billEntries), [billEntries]);
+  const invGroups = useMemo(
+    () => computeInvoiceNameGroups(billEntries, cashEntries),
+    [billEntries, cashEntries]
+  );
+  const billCashMap = useMemo(
+    () => computeBillCashMap(billEntries, cashEntries),
+    [billEntries, cashEntries]
+  );
 
   return (
     <div className="space-y-5">
@@ -75,16 +89,13 @@ export function CoalReportsView({
           onClick={() =>
             downloadCSV(
               `maa-tara-bills-${todayISO()}.csv`,
-              ['Date', 'Tax Inv No', 'Invoice Name', 'Qty MT', 'Basic (Taxable)', 'GST', 'TCS%', 'TCS Amt', 'Total Tax Inv Value', 'Custom %', 'Comm on Basic', 'Cash Dena (Comm - TCS)'],
+              ['Date', 'Tax Inv No', 'Invoice Name', 'Qty MT', 'Invoice Total Value', 'Received (Inv)', 'Inv Baki', 'Basic Value', 'Commission%', 'Commission Amt', 'TCS%', 'TCS Amt', 'Cash Dena (Inv - Comm - TCS)', 'Paid (Cash)', 'Cash Dena Baki'],
               billEntries.map((b) => {
-                const commAmt = b.commissionAmount || 0;
-                const cashDena =
-                  b.cashToGive !== undefined
-                    ? b.cashToGive
-                    : (b.commissionRate || 0) > 0
-                    ? Math.round((commAmt - b.tcsAmount) * 100) / 100
-                    : 0;
-                return [b.date, b.taxInvoiceNo, b.invoiceName, b.quantityMT, b.taxableAmount, b.gstAmount, b.tcsRate, b.tcsAmount, b.grandTotal, b.commissionRate || 0, commAmt, cashDena];
+                const commRate = b.commissionRate || 0;
+                const commAmt = getBillCommissionAmount(b);
+                const cashDena = getBillCashToGiveAmount(b);
+                const adj = billCashMap.get(b.id) || { received: 0, invBalance: b.grandTotal, paid: 0, cashBalance: cashDena };
+                return [b.date, b.taxInvoiceNo, b.invoiceName, b.quantityMT, b.grandTotal, adj.received, adj.invBalance, b.taxableAmount, commRate, commAmt, b.tcsRate, b.tcsAmount, cashDena, adj.paid, adj.cashBalance];
               })
             )
           }
@@ -176,34 +187,36 @@ export function CoalReportsView({
             <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">
               Summary by Invoice Name
             </h3>
-            <table className="w-full text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
-                <tr>
-                  <th className="text-left py-2">Invoice Name</th>
-                  <th className="text-right py-2">Bills</th>
-                  <th className="text-right py-2">Qty (MT)</th>
-                  <th className="text-right py-2">TCS</th>
-                  <th className="text-right py-2">Total Inv.</th>
-                  <th className="text-right py-2">Comm. (Basic)</th>
-                  <th className="text-right py-2">Cash dena</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {invGroups.map((g) => (
-                  <tr key={g.invoiceName}>
-                    <td className="py-2 font-medium">{g.invoiceName}</td>
-                    <td className="py-2 text-right font-mono">{g.billCount}</td>
-                    <td className="py-2 text-right font-mono">{g.totalMT.toFixed(2)}</td>
-                    <td className="py-2 text-right font-mono">{formatINRFixed(g.tcsTotal)}</td>
-                    <td className="py-2 text-right font-mono font-semibold">{formatINRFixed(g.grandTotal)}</td>
-                    <td className="py-2 text-right font-mono text-amber-700 dark:text-amber-400">{formatINRFixed(g.commissionTotal)}</td>
-                    <td className={`py-2 text-right font-mono font-semibold ${g.cashToGiveTotal < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                      {formatINRFixed(g.cashToGiveTotal)}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                  <tr>
+                    <th className="text-left py-2 pr-2">Invoice Name</th>
+                    <th className="text-right py-2 px-2">Bills</th>
+                    <th className="text-right py-2 px-2">Total Inv.</th>
+                    <th className="text-right py-2 px-2">Received</th>
+                    <th className="text-right py-2 px-2">Inv. Baki</th>
+                    <th className="text-right py-2 px-2">Cash dena</th>
+                    <th className="text-right py-2 px-2">Paid</th>
+                    <th className="text-right py-2 pl-2">Cash Baki</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {invGroups.map((g) => (
+                    <tr key={g.invoiceName}>
+                      <td className="py-2 pr-2 font-medium">{g.invoiceName}</td>
+                      <td className="py-2 px-2 text-right font-mono">{g.billCount}</td>
+                      <td className="py-2 px-2 text-right font-mono font-semibold">{formatINRFixed(g.grandTotal)}</td>
+                      <td className="py-2 px-2 text-right font-mono text-emerald-700 dark:text-emerald-400">{formatINRFixed(g.receivedTotal)}</td>
+                      <td className={`py-2 px-2 text-right font-mono font-semibold ${g.invBalanceTotal > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>{formatINRFixed(g.invBalanceTotal)}</td>
+                      <td className="py-2 px-2 text-right font-mono font-semibold">{formatINRFixed(g.cashToGiveTotal)}</td>
+                      <td className="py-2 px-2 text-right font-mono">{formatINRFixed(g.paidTotal)}</td>
+                      <td className={`py-2 pl-2 text-right font-mono font-semibold ${g.cashBalanceTotal < 0 ? 'text-rose-600 dark:text-rose-400' : g.cashBalanceTotal > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>{formatINRFixed(g.cashBalanceTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

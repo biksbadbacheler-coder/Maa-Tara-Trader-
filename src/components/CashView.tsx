@@ -8,12 +8,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  BillEntry,
   CashEntryType,
   CashPaymentEntry,
   CoalTrade,
   PaymentMode,
   TradeParty,
 } from '../types/hisaab';
+import { computeBillCashMap, getBillCashToGiveAmount } from '../lib/coalCalc';
 import { deleteCashEntry, saveCashEntry } from '../lib/db';
 import { downloadCSV, formatDateShort, formatINRFixed, todayISO } from '../lib/format';
 import { Modal } from './Modal';
@@ -23,12 +25,13 @@ interface CashViewProps {
   entries: CashPaymentEntry[];
   parties: TradeParty[];
   trades: CoalTrade[];
+  billEntries: BillEntry[];
   onToast: (msg: string) => void;
 }
 
 const EXPENSE_CATS = ['Loading / Labour', 'Weighbridge Fee', 'Truck Freight', 'Depot Rent', 'Staff Salary', 'Other Expense'];
 
-export function CashView({ uid, entries, parties, trades, onToast }: CashViewProps) {
+export function CashView({ uid, entries, parties, trades, billEntries, onToast }: CashViewProps) {
   const [filterType, setFilterType] = useState<'all' | CashEntryType>('all');
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -49,6 +52,22 @@ export function CashView({ uid, entries, parties, trades, onToast }: CashViewPro
     () => Array.from(new Set(trades.map((t) => t.soNumber).filter(Boolean) as string[])),
     [trades]
   );
+
+  const invoiceNames = useMemo(
+    () => Array.from(new Set(billEntries.map((b) => b.invoiceName).filter(Boolean))).sort(),
+    [billEntries]
+  );
+
+  const billCashMap = useMemo(
+    () => computeBillCashMap(billEntries, entries),
+    [billEntries, entries]
+  );
+
+  const matchedBill = useMemo(() => {
+    const key = invoiceRef.trim().toLowerCase();
+    if (!key) return null;
+    return billEntries.find((b) => b.taxInvoiceNo.trim().toLowerCase() === key) || null;
+  }, [billEntries, invoiceRef]);
 
   const filtered = useMemo(
     () =>
@@ -465,6 +484,9 @@ export function CashView({ uid, entries, parties, trades, onToast }: CashViewPro
                 {parties.map((p) => (
                   <option key={p.id} value={p.name} />
                 ))}
+                {invoiceNames.map((name) => (
+                  <option key={`inv-${name}`} value={name} />
+                ))}
               </datalist>
             </div>
           )}
@@ -487,17 +509,59 @@ export function CashView({ uid, entries, parties, trades, onToast }: CashViewPro
               </datalist>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Tax Invoice Ref (Optional)</label>
+              <label className="block text-xs font-medium mb-1">Tax Invoice Ref (Bill Link)</label>
               <input
                 type="text"
+                list="cash-bill-inv-list"
                 maxLength={60}
                 value={invoiceRef}
-                onChange={(e) => setInvoiceRef(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInvoiceRef(val);
+                  const found = billEntries.find(
+                    (b) => b.taxInvoiceNo.trim().toLowerCase() === val.trim().toLowerCase()
+                  );
+                  if (found) {
+                    if (!partyName.trim()) setPartyName(found.invoiceName);
+                    if (!soNumber.trim() && found.soNumber) setSoNumber(found.soNumber);
+                  }
+                }}
                 placeholder="e.g. INV-9564"
                 className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
+              <datalist id="cash-bill-inv-list">
+                {billEntries.map((b) => (
+                  <option key={b.id} value={b.taxInvoiceNo}>
+                    {b.taxInvoiceNo} — {b.invoiceName}
+                  </option>
+                ))}
+              </datalist>
             </div>
           </div>
+
+          {matchedBill && entryType !== 'expense' && (() => {
+            const adj = billCashMap.get(matchedBill.id);
+            const cashDena = getBillCashToGiveAmount(matchedBill);
+            return (
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-[11px] text-slate-600 dark:text-slate-300">
+                {entryType === 'receive' ? (
+                  <>
+                    Bill <span className="font-mono font-semibold">{matchedBill.taxInvoiceNo}</span> ·
+                    Tax Invoice Value: <span className="font-mono font-semibold">{formatINRFixed(matchedBill.grandTotal)}</span> ·
+                    Received: <span className="font-mono">{formatINRFixed(adj?.received || 0)}</span> ·
+                    Inv. Baki: <span className="font-mono font-semibold text-rose-600 dark:text-rose-400">{formatINRFixed(adj?.invBalance ?? matchedBill.grandTotal)}</span>
+                  </>
+                ) : (
+                  <>
+                    Bill <span className="font-mono font-semibold">{matchedBill.taxInvoiceNo}</span> ·
+                    Cash dena: <span className="font-mono font-semibold">{formatINRFixed(cashDena)}</span> ·
+                    Paid: <span className="font-mono">{formatINRFixed(adj?.paid || 0)}</span> ·
+                    Cash Baki: <span className="font-mono font-semibold text-amber-700 dark:text-amber-400">{formatINRFixed(adj?.cashBalance ?? cashDena)}</span>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           <div>
             <label className="block text-xs font-medium mb-1">Note</label>

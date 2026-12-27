@@ -93,7 +93,7 @@ export interface BillEntry {
   soNumber?: string;
   colliery?: string;
   quantityMT: number;
-  ratePerMT: number;
+  ratePerMT?: number;
   taxableAmount: number;
   gstRate: number;
   gstAmount: number;

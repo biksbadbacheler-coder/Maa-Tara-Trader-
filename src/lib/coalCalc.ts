@@ -51,7 +51,18 @@ export interface InvoiceNameSummary {
   grandTotal: number;
   commissionTotal: number;
   cashToGiveTotal: number;
+  receivedTotal: number;
+  invBalanceTotal: number;
+  paidTotal: number;
+  cashBalanceTotal: number;
   bills: BillEntry[];
+}
+
+export interface BillCashAdjustment {
+  received: number;
+  invBalance: number;
+  paid: number;
+  cashBalance: number;
 }
 
 export function computeStockSummary(
@@ -319,7 +330,51 @@ export function computeMonthlyFlow(
   return Array.from(map.values());
 }
 
-export function computeInvoiceNameGroups(bills: BillEntry[]): InvoiceNameSummary[] {
+export function getBillCommissionAmount(b: BillEntry): number {
+  const commRate = b.commissionRate || 0;
+  return commRate > 0
+    ? Math.round(((b.taxableAmount * commRate) / 100) * 100) / 100
+    : b.commissionAmount || 0;
+}
+
+export function getBillCashToGiveAmount(b: BillEntry): number {
+  return Math.round((b.grandTotal - getBillCommissionAmount(b) - b.tcsAmount) * 100) / 100;
+}
+
+export function computeBillCashMap(
+  bills: BillEntry[],
+  cashEntries: CashPaymentEntry[]
+): Map<string, BillCashAdjustment> {
+  const byInvNo = new Map<string, { received: number; paid: number }>();
+  for (const ce of cashEntries) {
+    if (ce.entryType === 'expense') continue;
+    const refKey = (ce.invoiceRef || '').trim().toLowerCase();
+    if (!refKey) continue;
+    const cur = byInvNo.get(refKey) || { received: 0, paid: 0 };
+    if (ce.entryType === 'receive') cur.received = Math.round((cur.received + ce.amount) * 100) / 100;
+    else if (ce.entryType === 'payment') cur.paid = Math.round((cur.paid + ce.amount) * 100) / 100;
+    byInvNo.set(refKey, cur);
+  }
+
+  const result = new Map<string, BillCashAdjustment>();
+  for (const b of bills) {
+    const refKey = b.taxInvoiceNo.trim().toLowerCase();
+    const matched = byInvNo.get(refKey) || { received: 0, paid: 0 };
+    const cashToGive = getBillCashToGiveAmount(b);
+    result.set(b.id, {
+      received: matched.received,
+      invBalance: Math.round((b.grandTotal - matched.received) * 100) / 100,
+      paid: matched.paid,
+      cashBalance: Math.round((cashToGive - matched.paid) * 100) / 100,
+    });
+  }
+  return result;
+}
+
+export function computeInvoiceNameGroups(
+  bills: BillEntry[],
+  cashEntries: CashPaymentEntry[] = []
+): InvoiceNameSummary[] {
   const map = new Map<string, InvoiceNameSummary>();
   for (const b of bills) {
     const name = b.invoiceName.trim() || 'Unnamed';
@@ -335,26 +390,51 @@ export function computeInvoiceNameGroups(bills: BillEntry[]): InvoiceNameSummary
         grandTotal: 0,
         commissionTotal: 0,
         cashToGiveTotal: 0,
+        receivedTotal: 0,
+        invBalanceTotal: 0,
+        paidTotal: 0,
+        cashBalanceTotal: 0,
         bills: [],
       };
       map.set(name, grp);
     }
-    const comm = b.commissionAmount || 0;
-    const cashVal =
-      b.cashToGive !== undefined
-        ? b.cashToGive
-        : (b.commissionRate || 0) > 0
-        ? Math.round((comm - b.tcsAmount) * 100) / 100
-        : 0;
+    const comm = getBillCommissionAmount(b);
+    const cashVal = getBillCashToGiveAmount(b);
     grp.billCount += 1;
     grp.totalMT += b.quantityMT;
     grp.taxableTotal += b.taxableAmount;
     grp.gstTotal += b.gstAmount;
     grp.tcsTotal += b.tcsAmount;
     grp.grandTotal += b.grandTotal;
-    grp.commissionTotal += comm;
+    grp.commissionTotal = Math.round((grp.commissionTotal + comm) * 100) / 100;
     grp.cashToGiveTotal = Math.round((grp.cashToGiveTotal + cashVal) * 100) / 100;
     grp.bills.push(b);
   }
+
+  for (const grp of map.values()) {
+    const invNoSet = new Set(
+      grp.bills.map((b) => b.taxInvoiceNo.trim().toLowerCase()).filter(Boolean)
+    );
+    const nameKey = grp.invoiceName.trim().toLowerCase();
+    let received = 0;
+    let paid = 0;
+    for (const ce of cashEntries) {
+      if (ce.entryType === 'expense') continue;
+      const refKey = (ce.invoiceRef || '').trim().toLowerCase();
+      const partyKey = (ce.partyName || '').trim().toLowerCase();
+      // Match strictly by Tax Invoice No. first; if no invoiceRef, match by Invoice Name
+      const belongs =
+        (refKey && invNoSet.has(refKey)) ||
+        (!refKey && partyKey && partyKey === nameKey);
+      if (!belongs) continue;
+      if (ce.entryType === 'receive') received += ce.amount;
+      else if (ce.entryType === 'payment') paid += ce.amount;
+    }
+    grp.receivedTotal = Math.round(received * 100) / 100;
+    grp.paidTotal = Math.round(paid * 100) / 100;
+    grp.invBalanceTotal = Math.round((grp.grandTotal - grp.receivedTotal) * 100) / 100;
+    grp.cashBalanceTotal = Math.round((grp.cashToGiveTotal - grp.paidTotal) * 100) / 100;
+  }
+
   return Array.from(map.values()).sort((a, b) => b.grandTotal - a.grandTotal);
 }

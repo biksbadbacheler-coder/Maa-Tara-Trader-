@@ -274,36 +274,6 @@ export async function saveCoalTrade(
     : [record, ...allTrades];
   writeJson(KEYS.trades, nextTrades);
 
-  // Sync exact TCS (% and Amount) to any linked BillEntry
-  if (existingTrade && input.tradeType === 'sale') {
-    const allBills = readJson<BillEntry[]>(KEYS.bills, []);
-    let changed = false;
-    const nextBills = allBills.map((b) => {
-      if (
-        b.linkedTradeId === tradeId ||
-        b.taxInvoiceNo.trim().toLowerCase() === slipNo.toLowerCase()
-      ) {
-        changed = true;
-        const nextGrand = safeNum(b.taxableAmount + b.gstAmount + tcsAmount);
-        const commRate = safeNum(b.commissionRate || 0, 0, 100);
-        const nextCommAmount =
-          commRate > 0 ? safeNum((b.taxableAmount * commRate) / 100) : 0;
-        const nextCashToGive =
-          commRate > 0 ? Math.round((nextCommAmount - tcsAmount) * 100) / 100 : 0;
-        return {
-          ...b,
-          tcsRate,
-          tcsAmount,
-          grandTotal: nextGrand,
-          commissionAmount: nextCommAmount,
-          cashToGive: nextCashToGive,
-        };
-      }
-      return b;
-    });
-    if (changed) writeJson(KEYS.bills, nextBills);
-  }
-
   emit();
   return tradeId;
 }
@@ -341,8 +311,10 @@ export async function saveBillEntry(
     soNumber?: string;
     colliery?: string;
     quantityMT: number;
-    ratePerMT: number;
-    gstRate: number;
+    basicValue: number;
+    gstRate?: number;
+    gstAmount?: number;
+    invoiceTotalValue: number;
     tcsRate: number;
     tcsAmount: number;
     commissionRate?: number;
@@ -358,23 +330,18 @@ export async function saveBillEntry(
   const date = DATE_REGEX.test(input.date) ? input.date : todayISO();
 
   const quantityMT = safeMT(input.quantityMT);
-  const ratePerMT = safeNum(input.ratePerMT, 0, 10_000_000);
-  const taxableAmount = safeNum(quantityMT * ratePerMT);
-  const gstRate = safeNum(input.gstRate, 0, 100);
-  const gstAmount = safeNum((taxableAmount * gstRate) / 100);
+  const taxableAmount = safeNum(input.basicValue);
+  const gstRate = safeNum(input.gstRate ?? 0, 0, 100);
+  const gstAmount = safeNum(input.gstAmount ?? 0);
 
-  const tcsRate = input.linkedTrade
-    ? safeNum(input.linkedTrade.tcsRate, 0, 50)
-    : safeNum(input.tcsRate, 0, 50);
-  const tcsAmount = input.linkedTrade
-    ? safeNum(input.linkedTrade.tcsAmount)
-    : safeNum(input.tcsAmount);
-  const grandTotal = safeNum(taxableAmount + gstAmount + tcsAmount);
+  const grandTotal = safeNum(input.invoiceTotalValue);
+  const tcsRate = safeNum(input.tcsRate, 0, 100);
+  const tcsAmount = safeNum(input.tcsAmount);
   const commissionRate = safeNum(input.commissionRate ?? 0, 0, 100);
   const commissionAmount =
     commissionRate > 0 ? safeNum((taxableAmount * commissionRate) / 100) : 0;
-  const cashToGive =
-    commissionRate > 0 ? Math.round((commissionAmount - tcsAmount) * 100) / 100 : 0;
+  // User formula: Invoice Value - Commission - TCS = Cash dena
+  const cashToGive = Math.round((grandTotal - commissionAmount - tcsAmount) * 100) / 100;
 
   let copyId = existingBill?.copyId || input.existingCopy?.id || '';
   let copyFileName = existingBill?.copyFileName || input.existingCopy?.fileName || '';
@@ -411,7 +378,7 @@ export async function saveBillEntry(
     soNumber: cleanText(input.soNumber, LIMITS.soNumber),
     colliery: cleanText(input.colliery, LIMITS.colliery),
     quantityMT,
-    ratePerMT,
+    ratePerMT: 0,
     taxableAmount,
     gstRate,
     gstAmount,

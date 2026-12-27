@@ -138,6 +138,7 @@ function AppContent() {
           profile={store.profile}
           billEntries={store.billEntries}
           trades={store.trades}
+          cashEntries={store.cashEntries}
           invoiceCopies={store.invoiceCopies}
           onToast={showToast}
         />
@@ -163,6 +164,7 @@ function AppContent() {
           entries={store.cashEntries}
           parties={store.parties}
           trades={store.trades}
+          billEntries={store.billEntries}
           onToast={showToast}
         />
       )}
